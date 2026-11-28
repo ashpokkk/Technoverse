@@ -20,3 +20,6 @@ technoverse-ml-starter/models/*_tuned_v*.pkl
 Thumbs.db
 .vscode/
 .idea/
+# generated during development
+technoverse-ml-starter/out/
+technoverse-ml-starter/models/*.pkl
