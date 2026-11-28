@@ -77,11 +77,17 @@ so these numbers are optimistic. Stated here rather than discovered later.
 
 | Task | Metric | Mean | Worst window |
 |---|---|---|---|
-| A | ROC-AUC | **[pending]** | **[pending]** |
-| A | F1 | **[pending]** | **[pending]** |
-| B | RMSE | **[pending]** | **[pending]** |
-| B | R² | **[pending]** | **[pending]** |
-| C | replay cost | **[pending]** | — |
+| A | ROC-AUC | **0.7657** | 0.3829 |
+| A | F1 | **0.3224** | — (cut-off 0.75) |
+| B | RMSE | **1.022 MW** | 1.7888 |
+| B | R² | **0.7267** | — |
+| C | replay cost | **91,479** vs 181,824 shed-nothing (49.7% lower) at 80% supply; **28,866** vs 181,824 (84.1%) at 90% supply | — |
+
+Baseline → model, for reference: A ROC-AUC 0.5845 → **0.7657**; B RMSE 1.7294 → **1.0220**.
+
+One feature had to be removed mid-build: `load_pct` was computed as `load ÷ capacity`, i.e. the
+target divided by a constant. It produced R² 0.998 and was caught immediately; the replacement
+`lag_pct` uses a 1-day-old load, giving the honest 0.7267 above.
 
 ## 5. Model choices and tuning
 
@@ -102,18 +108,21 @@ so these numbers are optimistic. Stated here rather than discovered later.
 
 ## 6. Cut-off and safety margin
 
-- **Task A cut-off:** **[pending]** — chosen on validation by maximising F1, timestamped, frozen
-  before any scoreboard result is seen. The baseline's 0.05 is *not* the final value.
-- **Task C safety margin:** **[pending]** — chosen by replay cost across supply tightness levels
-  (80 / 90 / 100% of each station's real demand), not by feel.
+- **Task A cut-off:** **0.75**, chosen on validation by maximising F1 (0.3224) and frozen before
+  any scoreboard result is seen. The baseline's 0.05 was *not* reused.
+- **Task C safety margin:** **0.05**. A sweep at 0 / 5 / 10 / 15 / 20% across 80% and 90% supply
+  tightness, with the plan built on a *noisy* forecast and replayed on the truth, showed cost
+  rising monotonically with the margin — the greedy already sheds enough. We kept 5% as
+  insurance against forecast bias the noise model cannot represent.
 
 ## 7. Cost of the solution
 
 | Item | Value |
 |---|---|
-| Model A size | **[pending]** |
-| Model B size | **[pending]** |
-| Full 15-window run time | 5.5 s (placeholder shell, Phase 0) → **[pending]** with real models |
+| Model A size | 1.98 MB |
+| Model B size | 5.16 MB |
+| Full 15-window run (clean + features + 3 models + plan + CSVs) | **12.0 s** |
+| Models used | 2 LightGBM (`~1.5k` trees total), no deep network |
 
 ## 8. Known weakness
 

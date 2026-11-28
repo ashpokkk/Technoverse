@@ -39,6 +39,9 @@ def load_frames():
     m = pd.read_csv(os.path.join(DATA, "train", "meter_readings.csv"))
     m["ts"] = pd.to_datetime(m["ts"]) + PKT
     m = m.dropna(subset=["ts"])
+    # 7.8% of 2025 readings are scaled ~1000x (7 feeders, Feb-Oct 2025). Test is clean.
+    # Leaving them in poisons the target and every lag built on it, so they are dropped.
+    m.loc[m["load"] > 50, "load"] = np.nan
 
     w = pd.read_csv(os.path.join(DATA, "train", "weather.csv"))
     w["ts"] = pd.to_datetime(w["ts_local"])
@@ -113,7 +116,8 @@ def build_grid(m, f, w, cal):
     df["weekday"] = df["ts"].dt.dayofweek
     df = df.merge(f[["feeder_id", "grid_station", "category", "critical", "capacity_mw",
                      "transformer_age_years", "loss_band", "priority_weight"]], on="feeder_id", how="left")
-    df["load_pct"] = df["load"] / df["capacity_mw"]
+    # NOTE: this must use a LAG, never the current load -- load/capacity is the target in disguise
+    df["lag_pct"] = df["lag1d"] / df["capacity_mw"]
     for c in CATS:
         df[c] = df[c].astype("category")
     df = df.merge(w, on="ts", how="left")
@@ -126,7 +130,7 @@ def build_grid(m, f, w, cal):
 # ------------------------------------------------------------------ Task B
 B_FEATS = ["hour", "weekday", "is_holiday", "ramadan", "temp_c", "humidity", "rain_mm",
            "wind_kmh", "cloud_pct", "critical", "capacity_mw", "transformer_age_years",
-           "priority_weight", "category", "loss_band",
+           "priority_weight", "category", "loss_band", "lag_pct",
            "lag1d", "lag2d", "lag3d", "lag7d", "lag_mean7", "lag_max7", "lag_min7"]
 
 
@@ -138,6 +142,9 @@ def train_b(grid, bad):
     valid = grid[(grid["ts"] >= CUT) & (~grid["censored"]) & grid["load"].notna()].copy()
     train = train.dropna(subset=["lag_mean7"])
     valid = valid.dropna(subset=["lag_mean7"])
+    for c in CATS:
+        train[c] = train[c].astype("category")
+        valid[c] = valid[c].astype("category")
 
     params = dict(objective="regression", metric="rmse", learning_rate=0.05, num_leaves=63,
                   min_child_samples=40, feature_fraction=0.85, n_estimators=900,
@@ -162,7 +169,7 @@ def train_b(grid, bad):
 A_FEATS = ["block", "weekday", "is_holiday", "ramadan", "critical", "capacity_mw",
            "transformer_age_years", "priority_weight", "category", "loss_band",
            "mean_load", "max_load", "mean_voltage", "min_voltage",
-           "trips_24h", "trips_7d", "hours_since_trip", "mean_temp", "max_rain"]
+           "trips_24h", "trips_7d", "trips_block_7d", "hours_since_trip", "mean_temp", "max_rain"]
 
 
 def build_a(grid, f, trips, labels):
@@ -199,6 +206,18 @@ def build_a(grid, f, trips, labels):
         t24.append(last24); t7d.append(last7)
         since.append((end - max(past)).total_seconds() / 3600 if past else 999)
     out["trips_24h"], out["trips_7d"], out["hours_since_trip"] = t24, t7d, since
+
+    # same-block recency: trips cluster, and "did this feeder trip in THIS block recently"
+    # is the one signal the totals above cannot express
+    tb = trips.assign(date=trips["t0"].dt.normalize(), block=(trips["t0"].dt.hour // 6))
+    tb = tb.groupby(["feeder_id", "block", "date"]).size().rename("n").reset_index()
+    piv = (tb.pivot_table(index="date", columns=["feeder_id", "block"], values="n", aggfunc="sum")
+           .reindex(pd.date_range(out["date"].min(), out["date"].max(), freq="D"), fill_value=0)
+           .fillna(0))
+    roll = piv.rolling(7, min_periods=1).sum().shift(1).fillna(0).stack(["feeder_id", "block"])
+    roll = roll.rename("trips_block_7d").reset_index().rename(columns={"level_0": "date"})
+    out = out.merge(roll, on=["feeder_id", "block", "date"], how="left")
+    out["trips_block_7d"] = out["trips_block_7d"].fillna(0)
     return out
 
 
@@ -219,8 +238,11 @@ def train_a(grid, f, trips, labels, cal, w):
     out["mean_temp"] = out["mean_temp"].fillna(out["mean_temp"].median())
     out["max_rain"] = out["max_rain"].fillna(0)
 
-    tr = out[out["date"] < CUT].dropna(subset=["mean_load"])
-    va = out[(out["date"] >= CUT)].dropna(subset=["mean_load"])
+    tr = out[out["date"] < CUT].dropna(subset=["mean_load"]).copy()
+    va = out[(out["date"] >= CUT)].dropna(subset=["mean_load"]).copy()
+    for c in CATS:
+        tr[c] = tr[c].astype("category")
+        va[c] = va[c].astype("category")
     params = dict(objective="binary", learning_rate=0.03, num_leaves=31, min_child_samples=60,
                   feature_fraction=0.8, n_estimators=600, subsample=0.9, subsample_freq=1,
                   scale_pos_weight=max(1, (len(tr) - tr["trip"].sum()) / max(1, tr["trip"].sum())),

@@ -150,21 +150,51 @@ def predict_c(rows, data):
 
 
 # ---------------------------------------------------------------- driver
+def _model_predictions(data, folder):
+    """Saved LightGBM models + planner. Falls back to the placeholders if anything is missing."""
+    from infer import predict_folder
+    from plan_c import make_plan
+
+    pa, pb, cutoff = predict_folder(folder)
+    rows_a, rows_b = data["task_a_rows"], data["task_b_rows"]
+
+    if len(pa) < len(rows_a) or len(pb) < len(rows_b):
+        raise RuntimeError(f"incomplete predictions: A {len(pa)}/{len(rows_a)} B {len(pb)}/{len(rows_b)}")
+
+    a = [(r["row_id"], pa[r["row_id"]], 1 if pa[r["row_id"]] >= cutoff else 0) for r in rows_a]
+    b = [(r["row_id"], pb[r["row_id"]]) for r in rows_b]
+
+    feeders = {x["feeder_id"]: {"grid_station": x["grid_station"],
+                                 "priority_weight": float(x["priority_weight"]),
+                                 "critical": int(x["critical"])} for x in data["feeders"]}
+    demand = {(r["feeder_id"], r["date"], int(r["hour"])): pb[r["row_id"]] for r in rows_b}
+    supply = {(r["grid_station"], r["date"], int(r["hour"])): float(r["available_mw"])
+              for r in data["supply"]}
+    dates = sorted({r["date"] for r in rows_b})
+    shed = make_plan(demand, feeders, supply, dates, margin=0.05)
+    c = [(r["row_id"], shed.get((r["feeder_id"], r["date"], int(r["hour"])), 0)) for r in rows_b]
+    print(f"  mode: saved models (cut-off {cutoff:.2f}), plan sheds {len(shed)} feeder-hours")
+    return a, b, c
+
+
 def run_pipeline(folder, out_dir="out"):
     data = load_folder(folder)
     os.makedirs(out_dir, exist_ok=True)
 
-    jobs = [("submission_a.csv", "task_a_rows", predict_a,
-             ["row_id", "trip_prob", "trip_flag"]),
-            ("submission_b.csv", "task_b_rows", predict_b,
-             ["row_id", "demand_mw"]),
-            ("submission_c.csv", "task_b_rows", predict_c,
-             ["row_id", "shed"])]
+    try:
+        preds_a, preds_b, preds_c = _model_predictions(data, folder)
+    except Exception as exc:                       # never break the demo path
+        print(f"  ! models unavailable ({exc.__class__.__name__}: {exc}) - using placeholders")
+        preds_a = predict_a(data["task_a_rows"], data)
+        preds_b = predict_b(data["task_b_rows"], data)
+        preds_c = predict_c(data["task_b_rows"], data)
+
+    jobs = [("submission_a.csv", preds_a, ["row_id", "trip_prob", "trip_flag"]),
+            ("submission_b.csv", preds_b, ["row_id", "demand_mw"]),
+            ("submission_c.csv", preds_c, ["row_id", "shed"])]
 
     written = {}
-    for filename, rows_key, fn, header in jobs:
-        rows = data[rows_key]
-        preds = fn(rows, data)
+    for filename, preds, header in jobs:
         path = os.path.join(out_dir, filename)
         with open(path, "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
