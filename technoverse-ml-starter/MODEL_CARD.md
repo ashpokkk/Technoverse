@@ -115,6 +115,11 @@ target divided by a constant. It produced R² 0.998 and was caught immediately; 
   rising monotonically with the margin — the greedy already sheds enough. We kept 5% as
   insurance against forecast bias the noise model cannot represent.
 
+**No silent downgrade.** The pipeline writes `out/MODE.txt` recording whether the run used the
+saved models or the placeholder baselines, and it refuses to fall back silently: if the model
+path fails it raises, unless `ALLOW_PLACEHOLDER=1` is set deliberately. Coverage is asserted —
+every `row_id` in `task_a_rows` and `task_b_rows` must receive a prediction or the run aborts.
+
 ## 7. Cost of the solution
 
 | Item | Value |

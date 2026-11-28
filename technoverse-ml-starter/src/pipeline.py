@@ -163,6 +163,10 @@ def _model_predictions(data, folder):
 
     a = [(r["row_id"], pa[r["row_id"]], 1 if pa[r["row_id"]] >= cutoff else 0) for r in rows_a]
     b = [(r["row_id"], pb[r["row_id"]]) for r in rows_b]
+    missing = [r["row_id"] for r in rows_a if r["row_id"] not in pa]
+    missing += [r["row_id"] for r in rows_b if r["row_id"] not in pb]
+    if missing:
+        raise RuntimeError(f"{len(missing)} competition rows got no prediction, e.g. {missing[:3]}")
 
     feeders = {x["feeder_id"]: {"grid_station": x["grid_station"],
                                  "priority_weight": float(x["priority_weight"]),
@@ -183,11 +187,23 @@ def run_pipeline(folder, out_dir="out"):
 
     try:
         preds_a, preds_b, preds_c = _model_predictions(data, folder)
+        mode = "MODELS"
     except Exception as exc:                       # never break the demo path
-        print(f"  ! models unavailable ({exc.__class__.__name__}: {exc}) - using placeholders")
+        if os.environ.get("ALLOW_PLACEHOLDER") != "1":
+            # a silent downgrade is worse than a crash: it ships weak numbers under a
+            # confident-looking run. Opt in explicitly if you really want the fallback.
+            raise RuntimeError(
+                f"model pipeline failed: {exc}. Re-run with ALLOW_PLACEHOLDER=1 to accept "
+                f"placeholder baselines instead.") from exc
+        print(f"  !!! PLACEHOLDER MODE: model pipeline failed ({exc}) - numbers are BASELINES")
         preds_a = predict_a(data["task_a_rows"], data)
         preds_b = predict_b(data["task_b_rows"], data)
         preds_c = predict_c(data["task_b_rows"], data)
+        mode = "PLACEHOLDERS"
+
+    with open(os.path.join(out_dir, "MODE.txt"), "w", encoding="utf-8") as fh:
+        fh.write(f"mode: {mode}\nfolder: {os.path.abspath(folder)}\n")
+    print(f"  mode: {mode}")
 
     jobs = [("submission_a.csv", preds_a, ["row_id", "trip_prob", "trip_flag"]),
             ("submission_b.csv", preds_b, ["row_id", "demand_mw"]),

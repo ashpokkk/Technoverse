@@ -74,7 +74,7 @@ def predict_folder(folder):
 
     rows_a = pd.DataFrame(data["task_a_rows"])
     rows_b = pd.DataFrame(data["task_b_rows"])
-    out_a, out_b, out_c = {}, {}, {}
+    out_a, out_b = {}, {}
 
     for wid in sorted(rows_b["window_id"].unique(), key=lambda x: int(x)):
         tdates = sorted(pd.to_datetime(rows_b.loc[rows_b["window_id"] == wid, "date"]).unique())
@@ -92,7 +92,8 @@ def predict_folder(folder):
         for c in CATS:
             jb[c] = jb[c].astype("category").cat.set_categories(
                 grid[c].astype("category").cat.categories)
-        jb = jb.dropna(subset=["lag_mean7"])
+        # no dropna: LightGBM handles missing values natively, and dropping rows here would
+        # silently lose competition rows (the submission must cover every row_id)
         pred = mb.predict(jb[B_FEATS]) if len(jb) else []
         for rid, p in zip(jb["row_id"], pred):
             out_b[rid] = max(float(p), 0.0)
@@ -119,7 +120,6 @@ def predict_folder(folder):
         for c in CATS:
             fa[c] = fa[c].astype("category").cat.set_categories(
                 grid[c].astype("category").cat.categories)
-        fa = fa.dropna(subset=["mean_load"])
         pa = ma.predict_proba(fa[A_FEATS])[:, 1] if len(fa) else []
         for rid, p in zip(fa["row_id"], pa):
             out_a[rid] = float(p)
