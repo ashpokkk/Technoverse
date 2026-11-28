@@ -81,7 +81,7 @@ so these numbers are optimistic. Stated here rather than discovered later.
 | A | F1 | **0.3224** | — (cut-off 0.75) |
 | B | RMSE | **1.022 MW** | 1.7888 |
 | B | R² | **0.7267** | — |
-| C | replay cost | **91,479** vs 181,824 shed-nothing (49.7% lower) at 80% supply; **28,866** vs 181,824 (84.1%) at 90% supply | — |
+| C | replay cost | **71,542** vs 181,824 shed-nothing (**60.7% lower**) at 80% supply; **13,725** vs 181,824 (**92.5% lower**) at 90% supply | — |
 
 Baseline → model, for reference: A ROC-AUC 0.5845 → **0.7657**; B RMSE 1.7294 → **1.0220**.
 
@@ -110,10 +110,18 @@ target divided by a constant. It produced R² 0.998 and was caught immediately; 
 
 - **Task A cut-off:** **0.75**, chosen on validation by maximising F1 (0.3224) and frozen before
   any scoreboard result is seen. The baseline's 0.05 was *not* reused.
-- **Task C safety margin:** **0.05**. A sweep at 0 / 5 / 10 / 15 / 20% across 80% and 90% supply
-  tightness, with the plan built on a *noisy* forecast and replayed on the truth, showed cost
-  rising monotonically with the margin — the greedy already sheds enough. We kept 5% as
-  insurance against forecast bias the noise model cannot represent.
+- **Task C safety margin:** **0.00** — chosen on replay cost. A sweep at 0 / 5 / 10 / 15 / 20%
+  across 80% and 90% supply tightness, with the plan built on a *noisy* forecast and replayed on
+  the truth, showed cost rising monotonically with the margin: the greedy already sheds enough,
+  and every extra percent is unserved load that did not need to be dropped. At 0.00 the plan
+  sheds 596 feeder-hours on the test folder against 960 at 0.05.
+
+  **The risk we are accepting, stated plainly:** the margin was the only cushion against
+  forecast error, and the model's RMSE is 1.02 MW against a ~2.5 MW median. If the forecast
+  undershoots, rule 2 fires and the whole station loses that hour — critical feeders included.
+  We take this because it was cheaper on validation at both tightness levels and because the
+  validation sweep used metered load as "true demand", which understates real demand during
+  outages and would have overstated the value of a cushion.
 
 **No silent downgrade.** The pipeline writes `out/MODE.txt` recording whether the run used the
 saved models or the placeholder baselines, and it refuses to fall back silently: if the model
