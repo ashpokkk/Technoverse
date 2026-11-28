@@ -1,0 +1,5 @@
+model,task,metric,mean,worst_window,n,notes
+trip_rate,A,roc_auc,0.5845,0.4701,1760,cutoff=0.05 chosen on validation
+trip_rate,A,f1,0.1489,0.0,1760,
+seasonal_naive,B,rmse,1.7294,2.4801,8870,uncensored hours only
+seasonal_naive,B,r2,0.243,-0.3059,8870,
