@@ -218,8 +218,13 @@ def build_a(grid, f, trips, labels):
     # is the one signal the totals above cannot express
     tb = trips.assign(date=trips["t0"].dt.normalize(), block=(trips["t0"].dt.hour // 6))
     tb = tb.groupby(["feeder_id", "block", "date"]).size().rename("n").reset_index()
+    # the rolling window must span the TRIP history as well as the target dates:
+    # in inference `out` holds a single target day, so a range taken from `out` alone would
+    # leave no look-back and this feature would silently be 0 at serving time
+    span = pd.date_range(min(tb["date"].min(), out["date"].min()),
+                         max(tb["date"].max(), out["date"].max()), freq="D")
     piv = (tb.pivot_table(index="date", columns=["feeder_id", "block"], values="n", aggfunc="sum")
-           .reindex(pd.date_range(out["date"].min(), out["date"].max(), freq="D"), fill_value=0)
+           .reindex(span, fill_value=0)
            .fillna(0))
     roll = piv.rolling(7, min_periods=1).sum().shift(1).fillna(0).stack(["feeder_id", "block"])
     roll = roll.rename("trips_block_7d").reset_index().rename(columns={"level_0": "date"})
