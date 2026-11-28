@@ -8,6 +8,7 @@ from __future__ import annotations
 import csv
 import os
 import sys
+import time
 
 import gradio as gr
 
@@ -24,10 +25,22 @@ def _read(path):
 
 
 def run(folder):
+    t0 = time.time()
     try:
         w = run_pipeline(folder, "out")
     except Exception as exc:                       # friendly error, never a traceback in the demo
         return (gr.update(), gr.update(), f"Could not run on '{folder}': {exc}", None, None, None, {})
+    elapsed = time.time() - t0
+    mode = "unknown"
+    if os.path.exists(os.path.join("out", "MODE.txt")):
+        with open(os.path.join("out", "MODE.txt"), encoding="utf-8") as fh:
+            mode = fh.readline().replace("mode:", "").strip()
+    here = os.path.dirname(os.path.abspath(__file__))
+    sizes = []
+    for n in ("model_a_v1.pkl", "model_b_v1.pkl"):
+        p = os.path.join(here, "..", "models", n)
+        if os.path.exists(p):
+            sizes.append(f"{n.replace('_v1.pkl', '')} {os.path.getsize(p)/1e6:.2f} MB")
 
     data = w["_data"]
     a = _read(w["submission_a.csv"])
@@ -68,7 +81,8 @@ def run(folder):
     status = (f"Folder: {folder}\n"
               f"{len(a)} trip rows, {len(b)} demand rows, {len(c)} shed rows\n"
               f"format check: {'PASS' if ok else 'FAIL'}\n"
-              f"{len(stations)} stations, {len(dates)} target days")
+              f"{len(stations)} stations, {len(dates)} target days\n"
+              f"mode: {mode}   run: {elapsed:.1f} s   {' | '.join(sizes)}")
     return (gr.update(choices=stations, value=stations[0] if stations else None),
             gr.update(choices=dates, value=dates[0] if dates else None),
             status,

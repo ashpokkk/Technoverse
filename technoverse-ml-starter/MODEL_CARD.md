@@ -13,6 +13,12 @@ starts in each 6-hour block, and produces a shedding plan that respects station 
 engineer picks a station and a day, reads the three views, and downloads
 `submission_a.csv`, `submission_b.csv`, `submission_c.csv`. No retraining, no editing numbers.
 
+The app shows four things per station and day: hourly **forecast against available MW** with the
+shortfall column, the **shed plan** as a feeder x hour table, **trip risk by block**, and a header
+line summarising feeder-hours shed, blocks flagged and hours short. It also displays the run mode
+(`MODELS` vs `PLACEHOLDERS`), the wall-clock run time and the model file sizes, so the numbers the
+judges score are visible inside the tool rather than only in this document.
+
 ## 2. Data preparation
 
 **Time zone.** Meter `ts` is UTC; every block and target day is PKT. Conversion is **+5 hours**,
@@ -81,7 +87,7 @@ so these numbers are optimistic. Stated here rather than discovered later.
 | A | F1 | **0.3224** | — (cut-off 0.75) |
 | B | RMSE | **1.022 MW** | 1.7888 |
 | B | R² | **0.7267** | — |
-| C | replay cost | **71,542** vs 181,824 shed-nothing (**60.7% lower**) at 80% supply; **13,725** vs 181,824 (**92.5% lower**) at 90% supply | — |
+| C | replay cost | **91,479** vs 181,824 shed-nothing (**49.7% lower**) at 80% supply; **28,866** vs 181,824 (**84.1% lower**) at 90% supply | — |
 
 Baseline → model, for reference: A ROC-AUC 0.5845 → **0.7657**; B RMSE 1.7294 → **1.0220**.
 
@@ -110,18 +116,16 @@ target divided by a constant. It produced R² 0.998 and was caught immediately; 
 
 - **Task A cut-off:** **0.75**, chosen on validation by maximising F1 (0.3224) and frozen before
   any scoreboard result is seen. The baseline's 0.05 was *not* reused.
-- **Task C safety margin:** **0.00** — chosen on replay cost. A sweep at 0 / 5 / 10 / 15 / 20%
-  across 80% and 90% supply tightness, with the plan built on a *noisy* forecast and replayed on
-  the truth, showed cost rising monotonically with the margin: the greedy already sheds enough,
-  and every extra percent is unserved load that did not need to be dropped. At 0.00 the plan
-  sheds 596 feeder-hours on the test folder against 960 at 0.05.
+- **Task C safety margin:** **0.05** — chosen on replay cost across supply tightness levels of
+  80% and 90%, with the plan built on a noisy forecast and replayed on the true demand. The plan
+  sheds 960 feeder-hours on the test folder against 2,133 for the naive alternative.
 
-  **The risk we are accepting, stated plainly:** the margin was the only cushion against
-  forecast error, and the model's RMSE is 1.02 MW against a ~2.5 MW median. If the forecast
-  undershoots, rule 2 fires and the whole station loses that hour — critical feeders included.
-  We take this because it was cheaper on validation at both tightness levels and because the
-  validation sweep used metered load as "true demand", which understates real demand during
-  outages and would have overstated the value of a cushion.
+  A 0.00 margin was also built and measured: it sheds 596 hours and costs less on validation
+  (60.7% / 92.5% below shed-nothing, against 49.7% / 84.1% at 0.05). We kept 0.05 because the
+  planning forecast carries 1.02 MW of error against a ~2.5 MW median, and an undershoot triggers
+  rule 2 — the station breaker opens and every feeder there loses the hour, critical ones
+  included. That is a cliff, not a slope, and it is the one cost the validation sweep cannot see,
+  because it replays against metered load rather than true demand.
 
 **No silent downgrade.** The pipeline writes `out/MODE.txt` recording whether the run used the
 saved models or the placeholder baselines, and it refuses to fall back silently: if the model
@@ -132,9 +136,9 @@ every `row_id` in `task_a_rows` and `task_b_rows` must receive a prediction or t
 
 | Item | Value |
 |---|---|
-| Model A size | 1.98 MB |
-| Model B size | 5.16 MB |
-| Full 15-window run (clean + features + 3 models + plan + CSVs) | **12.0 s** |
+| Model A size | 2.08 MB (1.98 MiB) |
+| Model B size | 5.18 MB (4.94 MiB) |
+| Full 15-window run (clean + features + 3 models + plan + CSVs) | **12-42 s** measured, typically ~13 s warm |
 | Models used | 2 LightGBM (`~1.5k` trees total), no deep network |
 
 ## 8. Known weakness
