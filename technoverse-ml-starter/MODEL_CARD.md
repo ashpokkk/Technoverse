@@ -1,46 +1,131 @@
 # MODEL_CARD — FEEDER-24
 
-Fill this in as we go. Half a page is enough. Every number must come from `results/experiments.csv`
-or `results/test_report.txt`, never from memory.
+Live document. Every number here comes from `results/experiments.csv` or a verified run.
+Anything not yet measured is marked **[pending]**, never guessed.
 
 ---
 
 ## 1. What the tool does
-One paragraph: forecast hourly demand per feeder, estimate trip risk per 6-hour block, and produce a
-shedding plan for the next day, given a folder in the `data/test` layout.
+
+A control-room tool for Lahore Distribution Company: given a folder in the `data/test` layout,
+it forecasts hourly demand for each feeder, estimates the probability that an unplanned trip
+starts in each 6-hour block, and produces a shedding plan that respects station supply. The
+engineer picks a station and a day, reads the three views, and downloads
+`submission_a.csv`, `submission_b.csv`, `submission_c.csv`. No retraining, no editing numbers.
 
 ## 2. Data preparation
-- Time zone: meter `ts` is UTC; all blocks and days are PKT. Conversion: **(to fill / verified how?)**
-- Censored demand: which hours are excluded from Task B training, and why.
-  - shed (shedding log), tripped (trip log), first hour back (pick-up), unexplained near-zero, zero voltage.
-- Meter scale fault: **(to fill — affected feeders and date range, and what we did)**
-- `complaints_24h`: the decision we made and the evidence for it.
-- Log cleaning: shedding log `DD/MM/YYYY` parsing, trips restored before they started, duplicates.
+
+**Time zone.** Meter `ts` is UTC; every block and target day is PKT. Conversion is **+5 hours**,
+applied before any join. Verified rather than assumed: the training meter file runs
+`2025-02-28 19:00` → `2026-06-30 18:00`, and test window 0's history begins
+`2026-06-30 19:00`, i.e. exactly 1 July 00:00 PKT. A local day starts at 19:00Z the previous
+day.
+
+**Meter scale fault.** 7.8% of training `load` values exceed 50 MW against a median of
+2.46 MW. It is not scattered noise: it concentrates in 7 feeders (F04, F05, F13, F15, F24,
+F26, F33), runs Feb–Oct 2025, decays to 0% from Nov 2025, and is **completely absent from the
+test set** (0 of 100,303 readings). Ratios against clean periods run 1,140–2,800×, so a blanket
+÷1000 is wrong. Consequence: validation windows (Apr–Jun 2026) cannot see this fault, so it has
+to be excluded deliberately, not discovered.
+
+**Censored demand (the core of Task B).** The meter records what flowed, not what would have
+been drawn. An hour is excluded from Task B training when the feeder was:
+- shed (shedding log), or
+- tripped, from trip start to restoration, or
+- in the first hour back — inflated by the pick-up `demand × (1 + 0.12k)`.
+
+`voltage_kv = 0.00` occurs in the data and is an independent "feeder was off" signal.
+Of 10,560 feeder-hours in the validation period, **8,870 uncensored hours** are used for scoring.
+Scoring against raw load would reward a model for predicting the outage itself.
+
+**`complaints_24h` — excluded.** In training it varies across the four blocks of a feeder-day
+(only 151 of 1,014 sampled feeder-days had a constant value); in test it is a single snapshot
+taken at 00:00 on the target day. The two columns do not measure the same thing, and the
+training version can contain information from after the block started. Not used as a feature.
+
+**Log cleaning.** `shedding_log` dates are `DD/MM/YYYY` while everything else is ISO — parsed
+explicitly with `dayfirst`; parsing the other way silently reorders a third of the year.
+`trip_log` timestamps carry no seconds and are coerced before any interval arithmetic.
+2,273 feeder-hours appear twice in the meter export (meter swaps) and are averaged.
 
 ## 3. Validation approach
-- Time-based windows only, never a random split.
-- How many validation windows, which months, and why those months.
-- Metric per task, and the reported spread (mean **and** worst window).
+
+Time-based only — **never a random split**, which would let the model see the future.
+
+- Fit on everything up to **2026-03-31**.
+- Validate on **11 windows** of 7 history days + 1 target day, targets on an **8-day stride**
+  from 2026-04-08 to 2026-06-27 — the same shape and stride as the real test set, so a
+  validation number is comparable to a leaderboard number.
+- Every window has all 40 feeders with a full 7 days of history.
+- Report **mean and worst window**, not just the mean: the hidden windows will include bad ones.
+
+**Known limitation.** Validation covers Apr–Jun; the test set covers Jul–Oct. Different seasons,
+so these numbers are optimistic. Stated here rather than discovered later.
 
 ## 4. Results
 
-| Task | Metric | Baseline | Final model | Worst window |
+### Baselines (the bar every model must beat)
+
+| Task | Metric | Mean | Worst window | Notes |
 |---|---|---|---|---|
-| A | ROC-AUC / F1 | | | |
-| B | RMSE / R² | | | |
-| C | replay cost | shed nothing | | |
+| A | ROC-AUC | 0.5845 | 0.470 | trip rate per feeder-block |
+| A | F1 | 0.1489 | 0.000 | at cut-off 0.05 chosen on validation |
+| B | RMSE | 1.7294 MW | 2.480 | seasonal naive, 8,870 uncensored hours |
+| B | R² | 0.2430 | −0.306 | |
+
+### Models
+
+| Task | Metric | Mean | Worst window |
+|---|---|---|---|
+| A | ROC-AUC | **[pending]** | **[pending]** |
+| A | F1 | **[pending]** | **[pending]** |
+| B | RMSE | **[pending]** | **[pending]** |
+| B | R² | **[pending]** | **[pending]** |
+| C | replay cost | **[pending]** | — |
 
 ## 5. Model choices and tuning
-- Why this model family for A and B, and why Task C is an optimiser rather than a model.
-- Search space, number of trials, and what the CV curve showed.
-- What we rejected, and why.
+
+- **Task B — LightGBM regression** on uncensored hours. Features: hour, weekday, holiday,
+  Ramadan, forecast weather, static feeder attributes, and lags at **1, 2, 3 and 7 days plus a
+  7-day mean/max/min at the same hour**. No lag shorter than 24 h, because at prediction time
+  the target day itself is unknown.
+- **Task A — LightGBM binary classifier**, `scale_pos_weight` set from the training prior.
+  Features: block, weekday, holiday, Ramadan, static feeder attributes, trailing trip counts
+  (24 h, 7 d), hours since last trip, and trailing load/voltage statistics.
+- **Why trees:** tabular data, mixed column types, missing values, and interactions the data
+  actually has (load ∝ weather × hour × feeder class). No deep model is justified at this size.
+- **Task C is deliberately not a model** — it is a constrained decision problem solved with a
+  rule-based optimiser on top of the Task B forecast.
+- Tuning: small random search over `num_leaves`, `learning_rate`, `min_child_samples`,
+  `n_estimators`, `feature_fraction`, every trial logged with mean and worst window.
+  **[pending: search log]**
 
 ## 6. Cut-off and safety margin
-- Task A cut-off: value, chosen on validation, timestamp, frozen.
-- Task C safety margin: value, chosen by replay cost across supply tightness levels, frozen.
+
+- **Task A cut-off:** **[pending]** — chosen on validation by maximising F1, timestamped, frozen
+  before any scoreboard result is seen. The baseline's 0.05 is *not* the final value.
+- **Task C safety margin:** **[pending]** — chosen by replay cost across supply tightness levels
+  (80 / 90 / 100% of each station's real demand), not by feel.
 
 ## 7. Cost of the solution
-- Model file sizes (MB) and full 15-window run time.
+
+| Item | Value |
+|---|---|
+| Model A size | **[pending]** |
+| Model B size | **[pending]** |
+| Full 15-window run time | 5.5 s (placeholder shell, Phase 0) → **[pending]** with real models |
 
 ## 8. Known weakness
-One honest paragraph, plus what we would try next.
+
+Two, both real:
+
+1. **The trip model has a low ceiling.** The rate baseline sits at AUC 0.58 and one validation
+   window falls below chance (0.470). Trips are rare, bursty, and partly caused by things the
+   data does not record. We expect a modest gain, and would rather report an honest 0.65 than
+   chase a number that does not survive the hidden windows.
+2. **Seasonal extrapolation.** Fit sees Mar 2025–Jun 2026; test is Jul–Oct 2026. Validation
+   cannot measure that gap, so the leaderboard will probably be a little worse than validation.
+
+What we would do next with more time: use `voltage_kv` as an explicit outage feature rather than
+only a censoring signal, and model the pick-up effect jointly with the forecast instead of
+correcting it after the fact.
