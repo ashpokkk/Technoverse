@@ -1,8 +1,0 @@
-pandas
-numpy
-scikit-learn>=1.3
-xgboost
-lightgbm
-joblib
-gradio
-matplotlib

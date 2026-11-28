@@ -1,4 +1,0 @@
-# Only install these if you have spare time (each one is big):
-ydata-profiling   # CC1: auto data report
-lazypredict       # CC2: try ~30 models at once
-mlflow            # ST3: experiment tracking
