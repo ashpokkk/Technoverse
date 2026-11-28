@@ -60,6 +60,8 @@ def run(folder):
                        "trip_flag": int(r["trip_flag"])})
 
     STATE["a"], STATE["b"] = rows_a, rows_b
+    STATE["supply"] = {(r["grid_station"], r["date"], int(r["hour"])): float(r["available_mw"])
+                       for r in data.get("supply", [])}
     ok = check_all(w, verbose=False)
     stations = sorted({x["station"] for x in rows_a} | {x["station"] for x in rows_b})
     dates = sorted({x["date"] for x in rows_a})
@@ -81,16 +83,26 @@ def show(state, station, day):
     a = [x for x in state["a"] if x["station"] == station and x["date"] == day]
 
     demand = [[h,
-               round(sum(y["demand_mw"] for y in b if y["hour"] == h and not y["shed"]), 2),
-               round(sum(y["demand_mw"] for y in b if y["hour"] == h), 2)]
+               round(sum(y["demand_mw"] for y in b if y["hour"] == h), 2),
+               round(state["supply"].get((station, day, h), 0.0), 2),
+               round(sum(y["demand_mw"] for y in b if y["hour"] == h and not y["shed"]), 2)]
               for h in range(24)] if b else []
+    demand = [row + [round(max(row[1] - row[2], 0.0), 2)] for row in demand]
+
     plan = [[x["feeder"], x["hour"], int(x["shed"]), round(x["demand_mw"], 2)] for x in
             sorted(b, key=lambda z: (z["feeder"], z["hour"]))]
     risk = [[x["feeder"], x["block"], round(x["trip_prob"], 3), x["trip_flag"]] for x in
             sorted(a, key=lambda z: (z["feeder"], z["block"]))]
-    shed_total = sum(1 for x in b if x["shed"])
-    return (demand, plan, risk,
-            f"{len(b)} feeder-hours, {shed_total} shed, {sum(1 for x in a if x['trip_flag'])} blocks flagged")
+
+    shed_hours = sum(1 for x in b if x["shed"])
+    total_fc = sum(x["demand_mw"] for x in b)
+    total_av = sum(state["supply"].get((station, day, h), 0.0) for h in range(24)) or 0.0
+    short_hours = sum(1 for row in demand if row[4] > 0)
+    flagged = sum(1 for x in a if x["trip_flag"])
+    summary = (f"{len(b)} feeder-hours · {shed_hours} shed · {flagged} blocks flagged | "
+               f"forecast {total_fc:,.0f} MW vs supply {total_av:,.0f} MW · "
+               f"{short_hours} hours short")
+    return (demand, plan, risk, summary)
 
 
 def build():
@@ -107,7 +119,7 @@ def build():
             show_btn = gr.Button("Show this day")
         summary = gr.Textbox(label="Summary", interactive=False)
         with gr.Tab("Demand vs shed (station, hourly)"):
-            demand = gr.Dataframe(headers=["hour", "served_mw", "forecast_mw"],
+            demand = gr.Dataframe(headers=["hour", "forecast_mw", "available_mw", "served_mw", "short_mw"],
                                   label="per hour", interactive=False)
         with gr.Tab("Shed plan"):
             plan = gr.Dataframe(headers=["feeder", "hour", "shed", "demand_mw"], interactive=False)
