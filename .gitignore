@@ -23,3 +23,5 @@ Thumbs.db
 # generated during development
 technoverse-ml-starter/out/
 technoverse-ml-starter/models/*.pkl
+
+*.bak
