@@ -157,12 +157,19 @@ def train_b(grid, bad):
     r2 = float(r2_score(valid["load"], pred))
 
     per = []
+    per_rows = []
     for d, grp in valid.groupby(valid["ts"].dt.normalize()):
         p = model.predict(grp[B_FEATS])
-        per.append(float(np.sqrt(mean_squared_error(grp["load"], p))))
+        r = float(np.sqrt(mean_squared_error(grp["load"], p)))
+        per.append(r)
+        per_rows.append((str(d.date()), r))
+    samp = train.sample(min(20000, len(train)), random_state=0)
+    rmse_tr = float(np.sqrt(mean_squared_error(samp["load"], model.predict(samp[B_FEATS]))))
     print(f"Task B  n_train={len(train):,}  n_val={len(valid):,}")
     print(f"        RMSE {rmse:.4f} MW   R2 {r2:.4f}   worst day {max(per):.4f}")
-    return model, {"rmse": rmse, "r2": r2, "worst": max(per), "n": len(valid)}, valid, pred
+    print(f"        train RMSE {rmse_tr:.4f}  gap {rmse - rmse_tr:+.4f}")
+    return model, {"rmse": rmse, "r2": r2, "worst": max(per), "n": len(valid),
+                   "train_rmse": rmse_tr, "per_window": per_rows}, valid, pred
 
 
 # ------------------------------------------------------------------ Task A
@@ -258,14 +265,21 @@ def train_a(grid, f, trips, labels, cal, w):
         if f1 > best_f1:
             best_t, best_f1 = float(t), f1
     per = []
+    per_rows = []
     for d, grp in va.groupby(va["date"]):
         try:
-            per.append(roc_auc_score(grp["trip"], model.predict_proba(grp[A_FEATS])[:, 1]))
+            a_day = roc_auc_score(grp["trip"], model.predict_proba(grp[A_FEATS])[:, 1])
+            per.append(a_day)
+            per_rows.append((str(d.date()), a_day))
         except ValueError:
             pass
+    samp = tr.sample(min(20000, len(tr)), random_state=0)
+    auc_tr = float(roc_auc_score(samp["trip"], model.predict_proba(samp[A_FEATS])[:, 1]))
     print(f"Task A  n_train={len(tr):,}  n_val={len(va):,}  pos_rate={tr['trip'].mean():.3f}")
     print(f"        ROC-AUC {auc:.4f}   F1 {best_f1:.4f} @ {best_t:.2f}   worst day {min(per):.4f}")
-    return model, {"auc": auc, "f1": best_f1, "cutoff": best_t, "worst": min(per), "n": len(va)}
+    print(f"        train AUC {auc_tr:.4f}  gap {auc - auc_tr:+.4f}")
+    return model, {"auc": auc, "f1": best_f1, "cutoff": best_t, "worst": min(per),
+                   "n": len(va), "train_auc": auc_tr, "per_window": per_rows}
 
 
 def main():
@@ -285,6 +299,22 @@ def main():
 
     joblib.dump(mb, os.path.join(MODELS, "model_b_v1.pkl"))
     joblib.dump(ma, os.path.join(MODELS, "model_a_v1.pkl"))
+
+    # per-window evidence for the Phase 3 gate: "beats the baseline on most individual windows"
+    import csv as _csv
+    base_a, base_b = 0.5845, 1.7294
+    rows = []
+    for d, v in sa["per_window"]:
+        rows.append(("A", d, round(v, 4), base_a, 1 if v > base_a else 0))
+    for d, v in sb["per_window"]:
+        rows.append(("B", d, round(v, 4), base_b, 1 if v < base_b else 0))
+    with open(os.path.join(RESULTS, "validation_by_window.csv"), "w", newline="") as fh:
+        wtr = _csv.writer(fh)
+        wtr.writerow(["task", "target_day", "model", "baseline", "beats_baseline"])
+        wtr.writerows(rows)
+    win_a = sum(r[4] for r in rows if r[0] == "A")
+    win_b = sum(r[4] for r in rows if r[0] == "B")
+    print(f"\nwindows beating baseline: A {win_a}/{len(sa['per_window'])}  B {win_b}/{len(sb['per_window'])}")
     meta = {"task_a": {**sa, "cutoff_chosen_on": "validation", "features": A_FEATS},
             "task_b": {**sb, "features": B_FEATS},
             "fitted_on": "<= 2026-03-31, uncensored hours only"}
