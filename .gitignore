@@ -1,0 +1,24 @@
+# ---- agent workspace (never commit) ----
+.zwork/
+
+# ---- python ----
+__pycache__/
+*.pyc
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# ---- data (competition data stays local) ----
+technoverse-ml-starter/data/raw/
+technoverse-ml-starter/data/*.csv
+technoverse-ml-starter/data/report.html
+
+# ---- bulky model artefacts (retrain with train.py) ----
+technoverse-ml-starter/models/*_v*.pkl
+technoverse-ml-starter/models/*_tuned_v*.pkl
+
+# ---- os / editor ----
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
